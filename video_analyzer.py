@@ -16,10 +16,22 @@ except ImportError:
 from tqdm import tqdm
 
 
+class AnalysisCancelled(Exception):
+    """Raised when a progress callback aborts an analysis run."""
+
+
 class VideoAnalyzer:
-    def __init__(self, video_path, use_gpu=True, debug=False, audio_sensitivity=2.0):
+    def __init__(
+        self,
+        video_path,
+        use_gpu=True,
+        debug=False,
+        audio_sensitivity=2.0,
+        progress_callback=None,
+    ):
         self.video_path = video_path
         self.debug = debug
+        self.progress_callback = progress_callback
         self.cap = cv2.VideoCapture(video_path)
         self.fps = self.cap.get(cv2.CAP_PROP_FPS)
         self.frame_count = int(self.cap.get(cv2.CAP_PROP_FRAME_COUNT))
@@ -84,6 +96,30 @@ class VideoAnalyzer:
     def _get_cache_path(self):
         """Get the cache file path for current video"""
         return self.cache_dir / f"{self.video_hash}.json"
+
+    def _emit_progress(self, stage, current, total):
+        """Report progress to an optional callback (throttled to ~100 updates).
+
+        A callback may raise AnalysisCancelled to abort the current analysis.
+        Any other callback exception is treated as a cancellation request so it
+        cannot be swallowed by the broad error handling around audio analysis.
+        """
+        callback = self.progress_callback
+        if callback is None:
+            return
+
+        total = max(1, int(total))
+        current = max(0, min(int(current), total))
+        step = max(1, total // 100)
+        if current % step != 0 and current < total:
+            return
+
+        try:
+            callback(stage, current, total)
+        except AnalysisCancelled:
+            raise
+        except Exception as exc:
+            raise AnalysisCancelled() from exc
 
     def _load_from_cache(self):
         """Try to load analysis results from cache"""
@@ -169,6 +205,9 @@ class VideoAnalyzer:
             self.use_gpu = False
             return self._calculate_frame_similarity_cpu(frame1, frame2)
 
+        # CPU mode (GPU not requested or unavailable)
+        return self._calculate_frame_similarity_cpu(frame1, frame2)
+
     def _calculate_frame_similarity_cpu(self, frame1, frame2):
         """CPU fallback for frame similarity calculation"""
         # Existing CPU implementation
@@ -202,11 +241,18 @@ class VideoAnalyzer:
         dropped_frames = []
         previous_frame = None
         frame_buffer = []  # Buffer for detecting frame blending
+        total_frames = max(1, self.frame_count)
 
-        for frame_num in tqdm(range(self.frame_count), desc="Analyzing dropped frames"):
+        for frame_num in tqdm(
+            range(self.frame_count),
+            desc="Analyzing dropped frames",
+            disable=self.progress_callback is not None,
+        ):
             ret, frame = self.cap.read()
             if not ret:
                 break
+
+            self._emit_progress("dropped_frames", frame_num + 1, total_frames)
 
             if previous_frame is not None:
                 metrics = self._calculate_frame_similarity(previous_frame, frame)
@@ -245,6 +291,7 @@ class VideoAnalyzer:
         if self.use_gpu:
             torch.cuda.empty_cache()
 
+        self._emit_progress("dropped_frames", total_frames, total_frames)
         return dropped_frames
 
     def analyze_stuttering(self):
@@ -259,11 +306,18 @@ class VideoAnalyzer:
         start_time = None
         prev_frame_time = None
         expected_frame_time = 1.0 / self.fps
+        total_frames = max(1, self.frame_count)
 
-        for frame_num in tqdm(range(self.frame_count), desc="Analyzing stuttering"):
+        for frame_num in tqdm(
+            range(self.frame_count),
+            desc="Analyzing stuttering",
+            disable=self.progress_callback is not None,
+        ):
             ret, _ = self.cap.read()
             if not ret:
                 break
+
+            self._emit_progress("stuttering", frame_num + 1, total_frames)
 
             # Get current frame timestamp in milliseconds
             current_time = self.cap.get(cv2.CAP_PROP_POS_MSEC)
@@ -295,6 +349,7 @@ class VideoAnalyzer:
         # Reset video position for other operations
         self.cap.set(cv2.CAP_PROP_POS_FRAMES, 0)
 
+        self._emit_progress("stuttering", total_frames, total_frames)
         return stutter_events
 
     def analyze_fps_drops(self, window_size=30):
@@ -303,14 +358,21 @@ class VideoAnalyzer:
         frame_times = []
         start_time = None
         prev_time = None
+        total_frames = max(1, self.frame_count)
 
         # Reset video position
         self.cap.set(cv2.CAP_PROP_POS_FRAMES, 0)
 
-        for frame_num in tqdm(range(self.frame_count), desc="Analyzing FPS drops"):
+        for frame_num in tqdm(
+            range(self.frame_count),
+            desc="Analyzing FPS drops",
+            disable=self.progress_callback is not None,
+        ):
             ret, _ = self.cap.read()
             if not ret:
                 break
+
+            self._emit_progress("fps_drops", frame_num + 1, total_frames)
 
             current_time = self.cap.get(cv2.CAP_PROP_POS_MSEC) / 1000.0
 
@@ -346,6 +408,7 @@ class VideoAnalyzer:
         # Reset video position
         self.cap.set(cv2.CAP_PROP_POS_FRAMES, 0)
 
+        self._emit_progress("fps_drops", total_frames, total_frames)
         return fps_drops
 
     def analyze_audio_glitches(self):
@@ -356,6 +419,7 @@ class VideoAnalyzer:
             video = VideoFileClip(self.video_path)
             if video.audio is None:
                 print(f"Warning: No audio track found in video")
+                self._emit_progress("audio", 1, 1)
                 return glitches
 
             try:
@@ -420,7 +484,16 @@ class VideoAnalyzer:
                 gap_length = 0
                 consecutive_silent = 0
 
-                for i in tqdm(range(window_size, len(processed_audio)), desc="Analyzing audio"):
+                total_samples = max(1, len(processed_audio) - window_size)
+                for i in tqdm(
+                    range(window_size, len(processed_audio)),
+                    desc="Analyzing audio",
+                    disable=self.progress_callback is not None,
+                ):
+                    self._emit_progress(
+                        "audio", i - window_size + 1, total_samples
+                    )
+
                     window = processed_audio[i - window_size : i]
                     current = processed_audio[i]
                     
@@ -492,6 +565,8 @@ class VideoAnalyzer:
                 glitches.extend(merged_losses)
                 glitches.sort(key=lambda x: x["position"])
 
+            except AnalysisCancelled:
+                raise
             except Exception as e:
                 print(f"Warning: Audio processing error - {str(e)}")
                 if self.debug:
@@ -506,6 +581,8 @@ class VideoAnalyzer:
                         print(f"- Audio array shape: {audio_array.shape}")
                 return []
 
+        except AnalysisCancelled:
+            raise
         except Exception as e:
             print(f"Warning: Audio loading failed - {str(e)}")
             return []
@@ -514,6 +591,7 @@ class VideoAnalyzer:
             if video is not None:
                 video.close()
 
+        self._emit_progress("audio", 1, 1)
         return glitches
 
     def analyze_video_quality(self):

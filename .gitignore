@@ -8,11 +8,13 @@ __pycache__/
 
 # Cache directory
 cache/
+gui_launcher_error.log
 
 # Environment
 venv/
 .env
 .venv
+.venv-win/
 env/
 
 # IDE

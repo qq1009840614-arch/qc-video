@@ -98,7 +98,7 @@ jobs:
           @"
           # -*- mode: python ; coding: utf-8 -*-
           import sys
-          from PyInstaller.utils.hooks import collect_dynamic_libs
+          from PyInstaller.utils.hooks import collect_dynamic_libs, copy_metadata, collect_data_files
 
           block_cipher = None
           binaries = []
@@ -107,11 +107,17 @@ jobs:
           cuda_dlls = collect_dynamic_libs('torch')
           binaries.extend(cuda_dlls)
 
+          # MoviePy / ImageIO query their own distribution metadata at runtime.
+          app_datas = [('icon.ico', '.'), ('docs/logo.png', 'docs')]
+          for package in ('imageio', 'imageio-ffmpeg', 'moviepy'):
+              app_datas += copy_metadata(package)
+          app_datas += collect_data_files('customtkinter')
+
           a = Analysis(
-              ['main.py'],
+              ['gui_launcher.py'],
               pathex=[r'${PWD}'.replace('\\', '\\\\')],
               binaries=binaries,
-              datas=[],
+              datas=app_datas,
               hiddenimports=[
                   'torch',
                   'torch.cuda',
@@ -120,12 +126,20 @@ jobs:
                   'cv2',
                   'colorama',
                   'PIL',
-                  'tqdm'
+                  'tqdm',
+                  'video_analyzer',
+                  'gui',
+                  'customtkinter',
+                  'tkinter',
+                  'tkinter.ttk',
+                  'tkinter.filedialog',
+                  'tkinter.messagebox',
+                  'tkinter.font'
               ],
               hookspath=[],
               hooksconfig={},
               runtime_hooks=[],
-              excludes=['matplotlib', 'pandas', 'tkinter'],
+              excludes=['matplotlib', 'pandas'],
               win_no_prefer_redirects=False,
               win_private_assemblies=False,
               cipher=block_cipher,
@@ -142,6 +156,7 @@ jobs:
               a.datas,
               [],
               name='VideoScanner',
+              icon='icon.ico',
               debug=False,
               bootloader_ignore_signals=False,
               strip=False,

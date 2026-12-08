@@ -58,10 +58,11 @@ A powerful video quality analysis tool that detects frame drops, stuttering, and
 ### Usage
 
 ```bash
-# Simple analysis
-VideoScanner.exe video.mp4
+# Desktop GUI
+python gui.py
+python gui.py video.mp4
 
-# Command line options
+# Command line interface
 python main.py [options] video_file
 
 Options:
@@ -72,6 +73,57 @@ Options:
   --clear-cache    Clear analysis cache
   --ignore-cache   Force fresh analysis
 ```
+
+## 🖥️ Desktop GUI
+
+A modern CustomTkinter desktop interface is included, with dark/light
+appearance, sidebar navigation and rounded cards.
+
+> On Linux, install the `python3-tk` system package if Tkinter is missing.
+> The CustomTkinter dependency is installed from `requirements.txt`.
+
+![Video Scanner GUI](docs/screenshot.png)
+
+```bash
+# Open the GUI
+python gui.py
+
+# Open the GUI, preload a video and start analysis
+python gui.py path/to/video.mp4
+```
+
+### One-click launch
+
+- **Windows:** double-click `start_gui.bat`, or drag a video file onto it.
+- **Linux / macOS:** run `./start_gui.sh` (or pass a video path).
+
+The launcher uses `.venv-win` / `.venv` when available and falls back to the
+system Python. If startup fails, it shows an error dialog and writes
+`gui_launcher_error.log`.
+
+### Standalone executable
+
+Build a single-file Windows executable (no Python installation required) with:
+
+```bat
+build_exe.bat
+```
+
+The result is `dist\VideoScanner.exe`. It bundles Python, CustomTkinter,
+OpenCV, MoviePy and PyTorch, so the first launch takes a few seconds while
+the executable unpacks itself. You can double-click the exe or drag a video
+onto it.
+
+Running `VideoScanner.exe` from the release opens the same GUI. Features:
+
+- File picker, or drag a video onto the executable
+- Dark/light theme switch (CustomTkinter appearance modes)
+- CPU/GPU, debug, audio sensitivity and cache options
+- Live progress for frame, stutter, FPS and audio analysis
+- Sidebar navigation, overview timeline, per-category event tables and a log console
+- One-click cache cleanup
+
+The command-line interface remains available via `python main.py`.
 
 ## 📊 Analysis Types
 
